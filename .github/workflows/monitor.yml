@@ -6,29 +6,78 @@ on:
     # Toutes les 30 minutes
     - cron: "*/30 * * * *"
 
+permissions:
+  contents: write
+
 jobs:
   check-site:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download Benin Voyage page
         run: |
           curl -L --fail --silent --show-error \
             "https://voyage.benin.bj/" \
             -o page.html
 
-      - name: Display current page information
+      - name: Check for important changes
+        id: check
         run: |
-          echo "===== BENIN VOYAGE MONITOR ====="
-          echo "Check date:"
-          date -u
-          echo ""
-          echo "Page SHA256:"
-          sha256sum page.html
-          echo ""
-          echo "Page title:"
-          grep -o -i '<title>[^<]*</title>' page.html || true
-          echo ""
-          echo "Search for current waiting message:"
-          grep -i -E "bientôt disponible|prochaines dates|vols spéciaux" page.html || true
-          
+          CURRENT_HASH=$(sha256sum page.html | cut -d ' ' -f1)
+
+          echo "Current page hash: $CURRENT_HASH"
+
+          if [ -f previous_hash.txt ]; then
+            PREVIOUS_HASH=$(cat previous_hash.txt)
+            echo "Previous page hash: $PREVIOUS_HASH"
+
+            if [ "$CURRENT_HASH" != "$PREVIOUS_HASH" ]; then
+              echo "PAGE CHANGED"
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "No page change detected."
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "First monitoring run: creating reference state."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if grep -qi "bientôt disponible" page.html; then
+            echo "Waiting message is still present."
+            echo "waiting=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "IMPORTANT: waiting message has disappeared."
+            echo "waiting=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          echo "$CURRENT_HASH" > previous_hash.txt
+
+      - name: Show alert status
+        run: |
+          echo "================================="
+          echo "BENIN VOYAGE MONITOR"
+          echo "================================="
+          echo "Page changed: ${{ steps.check.outputs.changed }}"
+          echo "Waiting message present: ${{ steps.check.outputs.waiting }}"
+
+          if [ "${{ steps.check.outputs.waiting }}" = "false" ]; then
+            echo "ALERT: The page may now contain booking information or new flight dates."
+          fi
+
+      - name: Save new reference state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add previous_hash.txt
+
+          if git diff --cached --quiet; then
+            echo "Reference state unchanged."
+          else
+            git commit -m "Update Benin Voyage monitoring state"
+            git push
+          fi
