@@ -1,0 +1,34 @@
+name: Monitor Benin Voyage
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Toutes les 30 minutes
+    - cron: "*/30 * * * *"
+
+jobs:
+  check-site:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Benin Voyage page
+        run: |
+          curl -L --fail --silent --show-error \
+            "https://voyage.benin.bj/" \
+            -o page.html
+
+      - name: Display current page information
+        run: |
+          echo "===== BENIN VOYAGE MONITOR ====="
+          echo "Check date:"
+          date -u
+          echo ""
+          echo "Page SHA256:"
+          sha256sum page.html
+          echo ""
+          echo "Page title:"
+          grep -o -i '<title>[^<]*</title>' page.html || true
+          echo ""
+          echo "Search for current waiting message:"
+          grep -i -E "bientôt disponible|prochaines dates|vols spéciaux" page.html || true
+          
